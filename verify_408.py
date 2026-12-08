@@ -120,7 +120,8 @@ def verify():
     with TemporaryDirectory() as directory:
         db_path = Path(directory) / 'alias.cdb'
         shutil.copyfile('cards.cdb', db_path)
-        original, alternate = 77585513, 99998888
+        original = 77585513
+        alternate = max(env.card_rows) + 1
         with sqlite3.connect(db_path) as connection:
             data = list(connection.execute('SELECT * FROM datas WHERE id = ?', (original,)).fetchone())
             data[0], data[2] = alternate, original
