@@ -3,3 +3,5 @@
 *.sh text eol=lf
 # 运行包按原始字节计算摘要，跨平台检出不转换其中的文本换行
 /integrations/windbot/runtime/** -text
+/script/** -text
+/format408/lflist.conf -text

@@ -6,6 +6,7 @@ from collections import Counter
 
 import torch
 import numpy as np
+from card_reader import card_db
 from card_vocab import get_default_card_vocabulary
 from deck_protocol import (
     MAX_DECK_PROFILE_ENTRIES,
@@ -107,7 +108,7 @@ class GalateaEncoder:
 
     def _encode_card_code(self, code):
         """把真实卡片代码映射为无碰撞的固定词表索引"""
-        return self.card_vocabulary.encode(code)
+        return self.card_vocabulary.encode(card_db.get_base_code(code))
 
     @staticmethod
     def _read_deck_card_metadata(code):
@@ -190,8 +191,8 @@ class GalateaEncoder:
             }
             self._deck_profile_cache[cache_key] = cached
 
-        main_counts = Counter(int(code) for code in remaining_main)
-        extra_counts = Counter(int(code) for code in remaining_extra)
+        main_counts = Counter(card_db.get_base_code(int(code)) for code in remaining_main)
+        extra_counts = Counter(card_db.get_base_code(int(code)) for code in remaining_extra)
         remaining_count = np.zeros(
             MAX_DECK_PROFILE_ENTRIES,
             dtype=np.uint8,
@@ -252,7 +253,7 @@ class GalateaEncoder:
             getattr(action, 'summon_method_id', 0),
             getattr(action, 'response_value', None),
             getattr(action, 'desc_id', 0),
-            getattr(action, 'code', 0),
+            card_db.get_base_code(getattr(action, 'code', 0)),
             getattr(action, 'selection_min', 0),
             getattr(action, 'selection_max', 0),
             getattr(action, 'selection_count', 0),
@@ -273,7 +274,9 @@ class GalateaEncoder:
             'macro_places',
         ):
             for item in getattr(action, attr_name, None) or ():
-                if isinstance(item, (tuple, list)):
+                if attr_name == 'macro_target_codes':
+                    values.append(card_db.get_base_code(item))
+                elif isinstance(item, (tuple, list)):
                     values.extend(item)
                 else:
                     values.append(item)

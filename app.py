@@ -50,7 +50,7 @@ from training_validation import (
 )
 from ppo_control import DEFAULT_GAE_LAMBDA, DEFAULT_PPO_EPOCHS, DEFAULT_TARGET_KL
 from training_lock import read_training_runtime, request_training_update, pending_training_updates
-from update_tools import CARD_VOCAB_URL, MOCKA_CDB_URL, GITHUB_DOWNLOAD_MIRRORS
+from update_tools import GITHUB_DOWNLOAD_MIRRORS
 from semantic_assets import (
     DEFAULT_SEMANTIC_REPOSITORY_URL,
     validate_semantic_bundle,
@@ -2935,177 +2935,15 @@ elif menu == _("🔄 资源同步中枢", "🔄 Update Manager"):
         render_onnx_updates()
 
     with tab_sync:
-        st.markdown(_("从官方与萌卡仓库拉取最新的环境依赖，确保您的 AI 掌握最新的卡片效果与规则。", 
-                      "Fetch latest databases and Lua scripts to keep your AI up to date."))
-        sync_mirror = render_github_mirror("sync_github_mirror")
-        
-        with st.form("update_form"):
-            st.subheader(_("选择同步目标", "Select Sync Targets"))
-            c_core = st.checkbox(_("🔄 更新 Galatea 核心代码 (Git Pull)", "Sync Core Code (Git Pull)"), value=has_critical_update, 
-                                 help=_("从 GitHub 拉取最新的框架 Python 代码。", "Pull the latest framework Python code from GitHub."))
-            c_data = st.checkbox(_("🃏 更新 CDB、精确词表与官方 Lua 脚本", "Sync CDB, Exact Vocabulary & Scripts"), value=True,
-                                 help=_("从萌卡拉取 cards.cdb，从 Galatea 仓库同步跨机器唯一的 card_vocab.json，并同步官方脚本。", "Fetch cards.cdb from MyCard, the cross-machine authoritative card_vocab.json from Galatea, and Lua scripts from the official repository."))
-            
-            st.subheader(_("高级选项", "Advanced Options"))
-            t_repo = st.text_input(_("脚本仓库源 (留空为官方)", "Script Repo Source"), value="default")
-            t_cdb_url = st.text_input(
-                _("CDB 文件源 URL", "CDB File Source URL"),
-                value=MOCKA_CDB_URL,
-                help=_("默认使用萌卡中文 cards.cdb；可改为自建的 HTTP/HTTPS 文件源。", "Defaults to the MyCard Chinese cards.cdb; may be replaced with a custom HTTP/HTTPS file source."),
-            )
-            t_vocab_url = st.text_input(
-                _("词表仓库/文件源 URL", "Vocabulary Repository/File URL"),
-                value=CARD_VOCAB_URL,
-                help=_("既可填写 card_vocab.json 直链，也可填写包含该文件的 GitHub 仓库地址。", "Accepts either a direct card_vocab.json URL or a GitHub repository containing it."),
-            )
-            c_force = st.checkbox(_("⚠️ 覆盖模式 (强制覆盖本地修改)", "Force Overwrite"), value=False)
-            
-            if st.form_submit_button("🚀 " + _("立即开始同步", "Start Synchronization"), type="primary", **get_stretch_width_args(st.form_submit_button)):
-                if not c_core and not c_data:
-                    st.warning(_("请至少勾选一个同步目标！", "Please select at least one target!"))
-                else:
-                    cmd = [sys.executable, "main.py", "update"]
-                    cmd.extend(["--github-mirror", sync_mirror])
-                    if c_core: cmd.append("--core")
-                    if c_data: cmd.append("--data")
-                    if t_repo != "default": cmd.extend(["--repo", t_repo])
-                    if c_data:
-                        cmd.extend(["--cdb-url", t_cdb_url])
-                        cmd.extend(["--card-vocab-url", t_vocab_url])
-                    if c_force: cmd.append("--force")
-                    
-                    with st.spinner(_("⏳ 正在全力同步中，这可能需要几分钟时间，请勿刷新页面...", "⏳ Syncing... Please wait.")):
-                        try:
-                            custom_env = os.environ.copy()
-                            custom_env["PYTHONIOENCODING"] = "utf-8"
-                            result = subprocess.run(cmd, capture_output=True, text=True, check=False, encoding='utf-8', env=custom_env)
-                            
-                            if c_data:
-                                st.session_state.pop("deck_compatibility_audit", None)
-                            if result.returncode == 0:
-                                st.success(_("✅ 同步完成！建议重启整个系统以加载最新代码。", "✅ Synchronization Complete! Restart recommended."))
-                            else:
-                                st.error(_("⚠️ 同步遇到问题，请查看下方日志：", "⚠️ Sync encountered issues:"))
-                            
-                            import re
-                            ansi_escape = re.compile(r'\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])')
-                            clean_log = ansi_escape.sub('', result.stdout + "\n" + result.stderr)
-                            st.code(clean_log, language="bash")
-                            
-                        except Exception as e:
-                            st.error(f"执行失败: {e}")
+        st.info(_("408 卡库、旧效果脚本与 2006.3 禁限表随 408 分支发布。",
+                  "The 408 database, original-effect scripts and March 2006 limits ship with the 408 branch."))
 
     with tab_vocab:
-        st.markdown("### " + _("本地精确词表追加", "Append Local Exact Vocabulary"))
-        st.error(_(
-            "⚠️ 自制卡会永久占用新的词表编号。不同机器若以不同顺序追加会形成不可自动合并的词表分叉；更新后必须备份并向训练、竞技场与部署端分发同一份 card_vocab.json。已有较短 V4 前缀模型仍可加载，但不能与分叉词表混用。",
-            "⚠️ Custom cards permanently consume new vocabulary IDs. Appending in a different order on another machine creates a vocabulary fork that cannot be merged automatically. Back up and distribute the same card_vocab.json to training, Arena, and deployment systems. Existing shorter-prefix V4 models remain loadable, but forked vocabularies must never be mixed.",
-        ))
-        # 确认框必须即时刷新，表单内的勾选不会重新计算按钮禁用状态
-        with st.container():
-            local_cdb_path = st.text_input(
-                _("本地 CDB 路径", "Local CDB Path"),
-                value=os.path.join(PROJECT_ROOT, "cards.cdb"),
-                help=_("可指向含自制卡的 SQLite cards.cdb；只读取 datas.id，不会修改数据库。", "May point to a SQLite cards.cdb containing custom cards; only datas.id is read and the database is never modified."),
-            )
-            local_vocab_path = os.path.join(PROJECT_ROOT, "card_vocab.json")
-            st.caption(_("目标词表固定为项目协议资产：", "Target is fixed to the project protocol asset:"))
-            st.code(local_vocab_path, language=None)
-            confirm_local_vocab = st.checkbox(_(
-                "我已理解词表只追加和跨机器一致性要求",
-                "I understand the append-only and cross-machine identity requirements",
-            ), key="local_vocab_confirm", help=_("勾选后启用追加按钮；不会自动修改词表，仍需点击按钮。", "Enables the append button without changing the vocabulary; click the button to run."))
-            run_local_vocab = st.button(
-                "🆔 " + _("检查并追加新卡", "Check and Append New Cards"),
-                type="primary",
-                key="local_vocab_start",
-                **REPLAY_BUTTON_WIDTH,
-                disabled=not confirm_local_vocab,
-            )
-
-        if run_local_vocab:
-            cmd = [
-                sys.executable,
-                "main.py",
-                "vocab",
-                "--cdb",
-                local_cdb_path,
-                "--output",
-                local_vocab_path,
-            ]
-            with st.spinner(_("正在校验并只追加新卡编号...", "Validating and appending new card IDs...")):
-                custom_env = os.environ.copy()
-                custom_env["PYTHONIOENCODING"] = "utf-8"
-                vocab_result = subprocess.run(
-                    cmd,
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                    encoding="utf-8",
-                    env=custom_env,
-                )
-            if vocab_result.returncode == 0:
-                st.session_state.pop("deck_compatibility_audit", None)
-
-        # 从已落盘的词表计算卡数与待追加示例
-        try:
-            from card_vocab import (
-                find_card_vocabulary_cdb_gaps,
-                load_card_vocabulary,
-            )
-            current_vocabulary = load_card_vocabulary(local_vocab_path)
-            missing_codes = find_card_vocabulary_cdb_gaps(
-                current_vocabulary,
-                local_cdb_path,
-            )
-            metric_vocab, metric_missing = st.columns(2)
-            metric_vocab.metric(
-                _("当前词表卡数", "Current Vocabulary Cards"),
-                f"{current_vocabulary.card_count}/{current_vocabulary.capacity}",
-            )
-            metric_missing.metric(
-                _("CDB 待追加卡数", "CDB Cards to Append"),
-                len(missing_codes),
-            )
-            if missing_codes:
-                st.caption(_(
-                    "待追加示例：" + ", ".join(str(code) for code in missing_codes[:12]),
-                    "Pending sample: " + ", ".join(str(code) for code in missing_codes[:12]),
-                ))
-        except Exception as error:
-            st.warning(_(
-                f"当前路径预检失败：{error}",
-                f"Path preflight failed: {error}",
-            ))
-
-        if run_local_vocab:
-            output = vocab_result.stdout + "\n" + vocab_result.stderr
-            if vocab_result.returncode == 0:
-                st.success(_("✅ 本地词表更新完成。", "✅ Local vocabulary update completed."))
-            else:
-                st.error(_("❌ 本地词表更新失败，原文件保持不变。", "❌ Local vocabulary update failed; the original file is unchanged."))
-            st.code(output.strip(), language="bash")
+        st.info(_("异画卡通过 cards.cdb 的 alias 对应原版词元。分发模型时使用同一份 card_vocab.json。",
+                  "Alternate artwork maps to the base vocabulary token through cards.cdb aliases."))
 
     with tab_changelog:
-        st.markdown("### " + _("📝 版本更新日志", "📝 Release Notes"))
-        
-        # 智能判定读取中文还是英文文档
-        doc_filename = "changelog.md" if lang == "🇨🇳 中文" else "changelog_en.md"
-        doc_path = os.path.join(".", "docs", doc_filename)
-        
-        if os.path.exists(doc_path):
-            try:
-                with open(doc_path, 'r', encoding='utf-8') as f:
-                    markdown_content = f.read()
-                
-                # 用一个带边框的容器装起来，显得更正式
-                with st.container(border=True):
-                    st.markdown(markdown_content, unsafe_allow_html=True)
-            except Exception as e:
-                st.error(_(f"读取日志文件失败: {e}", f"Failed to read changelog: {e}"))
-        else:
-            st.info(_(f"未找到日志文件: `{doc_path}`。您可以去 GitHub 仓库查看最新变更。", 
-                      f"Changelog file not found: `{doc_path}`. Please check the GitHub repository."))
+        st.markdown(_("408 构建与变更见 docs/408-guide.md。", "See docs/408-guide.md for the 408 build and changes."))
 
 # ==========================================
 # 🧠 模块四：语义知识库引擎
@@ -3128,56 +2966,9 @@ elif menu == _("🧠 语义知识库引擎", "🧠 Semantic KB Engine"):
     
     # --- 1. 执行中枢 ---
     with tab_exec:
-        st.markdown("### " + _("扫描与构建", "Scan & Build"))
-        semantic_mirror = render_github_mirror("semantic_github_mirror")
-        with st.form("parse_form"):
-            st.info(_("一键扫描 `./script` 目录下的所有 Lua 脚本，利用正则与降维算法提取出所有卡片的动作条件与种类。", 
-                      "Scan all Lua scripts to extract semantic requirements and categories."))
-            p_clear = st.checkbox(_("🧨 物理清空本地旧数据 (--clear)", "Clear Local KB"), value=False,
-                                  help=_("删除本地效果知识库、Hash报告和代码向量，供全量重建使用。已有模型使用的标签编号记录会保留，无需手工恢复", "Deletes the local effect library, Hash report and code vectors for a full rebuild. Label-ID records used by existing models are retained automatically"))
-            p_sync = st.checkbox(_("🌐 仅同步远程语义资产 (--sync)", "Sync Remote Semantic Assets Only"), value=False,
-                                 help=_("从远程仓库下载语义库及配套向量、生成记录和兼容性记录。适合直接使用已发布的语义库；不扫描本地Lua脚本", "Downloads the semantic library and its vectors, generation records and compatibility records. Use this to install a published library without scanning local Lua scripts"))
-            p_local_update = st.checkbox(_("🧬 本地提取/接续语义 (--local-update)", "Extract/Continue Local Semantics"), value=False,
-                                         help=_("扫描本地Lua脚本，更新新增或改动的卡片效果，并复用没有变化的语义数据。适合更新脚本或导入自制卡后使用；缺少可复用的生成记录时会重新生成向量", "Scans local Lua scripts, updates new or changed effects and reuses unchanged semantic data. Use after script updates or custom-card imports. Vectors are regenerated when reusable generation records are missing"))
-            p_url = st.text_input(
-                _("远程基座仓库 URL", "Remote Base Repository URL"),
-                value=DEFAULT_SEMANTIC_REPOSITORY_URL,
-                help=_("默认填写仓库地址；仍兼容旧式 knowledge_base.json Raw 直链。", "Repository URLs are preferred; legacy raw knowledge_base.json links remain supported."),
-            )
-            st.caption(_(
-                "执行规则：同步只负责下载；本地更新始终自动接续。勾选物理清空且不勾选同步时，本地更新会从零构建；其他本地更新组合均从现有或刚同步的资产接续。",
-                "Rules: sync only downloads; local update always continues automatically. Clear + local update without sync rebuilds from scratch; every other local-update combination continues from existing or freshly synchronized assets.",
-            ))
-            
-            if st.form_submit_button("🧠 " + _("开始提取卡片语义", "Start Semantic Parsing"), **get_stretch_width_args(st.form_submit_button)):
-                if not p_sync and not p_local_update:
-                    st.warning(_("请至少选择远程同步或本地提取/接续。", "Select remote sync and/or local extraction/continuation."))
-                else:
-                    cmd = [sys.executable, "main.py", "parse", "--output", os.path.join(semantic_view_directory, "knowledge_base.json")]
-                    if p_clear: cmd.append("--clear")
-                    if p_sync:
-                        cmd.append("--sync")
-                        if p_url: cmd.extend(["--remote_url", p_url])
-                        cmd.extend(["--github-mirror", semantic_mirror])
-                    if p_local_update: cmd.append("--local-update")
-
-                    with st.spinner(_("⏳ 正在执行所选语义资产操作，请耐心等待...", "⏳ Running the selected semantic asset operations...")):
-                        try:
-                            custom_env = os.environ.copy()
-                            custom_env["PYTHONIOENCODING"] = "utf-8"
-                            result = subprocess.run(cmd, capture_output=True, text=True, check=False, encoding='utf-8', env=custom_env)
-
-                            import re
-                            ansi_escape = re.compile(r'\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])')
-                            clean_log = ansi_escape.sub('', result.stdout + "\n" + result.stderr)
-
-                            if result.returncode == 0:
-                                st.success(_("✅ 语义资产操作完成！", "✅ Semantic asset operation complete!"))
-                            else:
-                                st.error(_("⚠️ 语义资产操作遇到异常：", "⚠️ Semantic asset operation encountered issues:"))
-                            st.code(clean_log, language="bash")
-                        except Exception as e:
-                            st.error(f"执行失败: {e}")
+        st.info(_("当前使用随仓发布的 408 语义资产。通过代码语义质量页面校验资产。",
+                  "This branch uses the packaged 408 semantic assets. Use Code Semantic Quality to verify them."))
+        st.code("python format408/build-semantics.py", language="bash")
 
     # --- 2. 特殊效果图鉴 ---
     with tab_hash:
@@ -3534,8 +3325,8 @@ elif menu == _("🗃️ 资产与卡组管理", "🗃️ Assets & Decks"):
 
         with st.expander(_("🧪 卡组兼容性预检", "🧪 Deck Compatibility Preflight")):
             st.caption(_(
-                "检查卡库、V4 词表及内核需要的 Lua 脚本。非灵摆通常怪兽可无脚本。主卡组或额外卡组缺少资源时退出 BO1 抽样，仅备牌缺少资源时仍可进行 BO1 对局",
-                "Checks the card database, V4 vocabulary and Lua scripts required by the engine. Non-Pendulum Normal Monsters can be used without a script. Missing Main or Extra resources exclude the deck from BO1 sampling. Side-only issues allow BO1 play.",
+                "检查 408 卡池、2006.3 禁限表、分区张数及内核需要的 Lua 脚本。禁限表合并计算主卡组、额外卡组和备牌。",
+                "Checks the 408 pool, March 2006 limits, deck sizes, and required Lua scripts. Copy limits include the main, extra and side decks.",
             ))
             if st.button(_("扫描全部卡组", "Scan All Decks"), key="scan_deck_compatibility"):
                 with st.spinner(_("正在扫描卡组...", "Scanning decks...")):
@@ -3564,6 +3355,7 @@ elif menu == _("🗃️ 资产与卡组管理", "🗃️ Assets & Decks"):
                             {
                                 _("物理池", "Pool"): record["pool"],
                                 _("卡组", "Deck"): record["deck"],
+                                _("408 合规检查", "408 legality"): record.get("legality_error") or "",
                                 _("主/额外", "Main/Extra"): (
                                     f"{record['main_count']}/{record['extra_count']}"
                                 ),

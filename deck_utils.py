@@ -14,6 +14,7 @@ import threading
 from pathlib import Path
 from dataclasses import dataclass
 from card_reader import card_db
+from format408.runtime import SHARED_NAMES, check_deck, resolve_aliases
 from card_vocab import get_default_card_vocabulary
 from deck_protocol import DeckSpec
 
@@ -30,6 +31,7 @@ class Deck:
         self.extra = [] 
         self.side = []
         self.invalid_codes = []
+        self.legality_error = None
         self.invalid_side_codes = []
         self.missing_script_codes = []
         self.missing_side_script_codes = []
@@ -352,7 +354,7 @@ def _load_arena_deck_pick(catalog, pool_name, deck_name, range_kind, range_name)
     if not is_deck_compatible(deck):
         raise DeckCompatibilityError(
             f"竞技场卡组不可用: {pool_name}/{deck_name}，未支持卡密 {deck.invalid_codes[:8]}，"
-            f"缺少脚本 {deck.missing_script_codes[:8]}"
+            f"缺少脚本 {deck.missing_script_codes[:8]}，{deck.legality_error or ''}"
         )
     return ArenaDeckPick(
         range_kind=range_kind,
@@ -534,10 +536,11 @@ def _missing_card_scripts(cdb, scripts, signature):
             with os.scandir(directory) as entries:
                 available.update(entry.name for entry in entries
                                  if entry.name.endswith('.lua') and entry.is_file())
+    aliases = resolve_aliases({code: 0 if code in SHARED_NAMES else alias
+                               for code, (alias, _) in metadata.items()})
     missing = {}
-    for code, (alias, _) in metadata.items():
-        # card_data::get_original_code 仅为相近异画号换名，混沌战士通常版是例外
-        original = alias if alias and abs(code - alias) < 20 and code != 5405695 else code
+    for code in metadata:
+        original = aliases.get(code, code)
         card_type = metadata.get(original, (0, 0))[1] or 0
         if original and (not card_type & 0x10 or card_type & 0x1000000):
             if f'c{original}.lua' not in available:
@@ -598,12 +601,17 @@ def load_deck(base_dir, deck_name, *, card_database=None, vocabulary=None, missi
                     scripts.append(missing_scripts[raw_code])
                 if code != raw_code and code in missing_scripts:
                     scripts.append(missing_scripts[code])
-                if current_section == 'main': d.main.append(code)
-                elif current_section == 'extra': d.extra.append(code)
-                elif current_section == 'side': d.side.append(code)
-            except Exception:
-                print(f"[Deck] ⚠️ 解析 {deck_name}.ydk 时遇到非整数行: {line}")
+                if current_section == 'main': d.main.append(raw_code)
+                elif current_section == 'extra': d.extra.append(raw_code)
+                elif current_section == 'side': d.side.append(raw_code)
+            except ValueError as error:
+                raise DeckCompatibilityError(f"{filepath}: 无效卡密 {line!r}") from error
             
+    try:
+        check_deck(d, active_card_database.db_path)
+    except ValueError as error:
+        d.legality_error = str(error)
+
     d.invalid_codes = sorted(set(d.invalid_codes))
     d.invalid_side_codes = sorted(set(d.invalid_side_codes))
     d.missing_script_codes = sorted(set(d.missing_script_codes))
@@ -613,7 +621,8 @@ def load_deck(base_dir, deck_name, *, card_database=None, vocabulary=None, missi
 
 def is_deck_compatible(deck, *, include_side=False):
     """判断所需卡组分区是否可用；BO1 默认不因未使用的 Side Deck 阻断"""
-    if not isinstance(deck, Deck) or deck.invalid_codes or deck.missing_script_codes:
+    if (not isinstance(deck, Deck) or deck.legality_error
+            or deck.invalid_codes or deck.missing_script_codes):
         return False
     return not include_side or not (deck.invalid_side_codes or deck.missing_side_script_codes)
 
@@ -676,6 +685,7 @@ def audit_deck_directory(
                     {
                         "pool": "." if pool_name == "." else pool_name,
                         "deck": deck_name,
+                        "legality_error": deck.legality_error,
                         "main_count": len(deck.main),
                         "extra_count": len(deck.extra),
                         "side_count": len(deck.side),

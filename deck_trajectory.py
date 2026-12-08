@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Dict, Mapping
 
 import torch
+from card_reader import card_db
 
 from deck_protocol import DECK_PROTOCOL_FORMAT_VERSION, MAX_DECK_PROFILE_ENTRIES, DeckProfile
 
@@ -105,11 +106,9 @@ class DeckProfileRegistry:
         initial_count = torch.zeros(MAX_DECK_PROFILE_ENTRIES, dtype=torch.uint8)
         mask = torch.zeros(MAX_DECK_PROFILE_ENTRIES, dtype=torch.bool)
         for index, entry in enumerate(entries):
-            token = int(card_vocabulary.encode(entry.code))
+            token = int(card_vocabulary.encode(card_db.get_base_code(entry.code)))
             card_idx[index] = token
             try:
-                from card_reader import card_db
-
                 stats = card_db.get_full_stats(entry.code)
                 race[index] = int(stats[1]) % 30
                 attribute[index] = int(stats[2]) % 10

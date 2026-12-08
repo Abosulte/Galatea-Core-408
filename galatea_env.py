@@ -12,6 +12,8 @@ import sys
 import weakref
 from functools import cached_property
 
+from format408.runtime import DUEL_OPTIONS, SHARED_NAMES, card_catalog, check_deck, resolve_aliases, verify_resources
+
 from core_query import PUBLIC_CARD_QUERY_FLAGS, parse_legacy_card_query
 from selection_protocol import build_core_response_buffer
 
@@ -25,8 +27,6 @@ LOCATION_REMOVED = 0x20
 LOCATION_EXTRA = 0x40
 
 # 全局纯内存卡片数据库缓存
-_GLOBAL_CARD_CACHE = {}
-_GLOBAL_CACHE_INIT = False
 _CALLBACK_ENV_REF = None
 
 
@@ -45,24 +45,6 @@ def _copy_ctypes_bytes(buffer, length):
         )
     return ctypes.string_at(ctypes.addressof(buffer), normalized_length)
 
-def _init_card_cache():
-    global _GLOBAL_CACHE_INIT, _GLOBAL_CARD_CACHE
-    if _GLOBAL_CACHE_INIT: return
-    try:
-        db_path = os.path.abspath(os.path.join(os.path.dirname(__file__), 'cards.cdb'))
-        # 🚀 修复 Windows URI 报错：直接使用原生连接，并给一个 10 秒的锁等待防争抢
-        conn = sqlite3.connect(db_path, timeout=10.0, check_same_thread=False)
-        cursor = conn.cursor()
-        cursor.execute("SELECT * FROM datas")
-        for row in cursor.fetchall():
-            _GLOBAL_CARD_CACHE[row[0]] = row
-        conn.close()
-        _GLOBAL_CACHE_INIT = True
-    except Exception as e:
-        # 换成这个醒目的打印，如果以后连不上数据库，终端会直接炸红字！
-        print(f"\n❌ [致命错误] 无法将 cards.cdb 载入内存: {e}\n")
-        
-
 # --- 结构体对齐 (基于 card_data.h 源码) ---
 class CardData(ctypes.Structure):
     _fields_ = [
@@ -78,11 +60,12 @@ class CardData(ctypes.Structure):
         ("lscale", ctypes.c_uint32),
         ("rscale", ctypes.c_uint32),
         ("link_marker", ctypes.c_uint32),
+        ("rule_code", ctypes.c_uint32),
     ]
 
 SCRIPT_READER_FUNC = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_char_p, ctypes.POINTER(ctypes.c_int))
 CARD_READER_FUNC = ctypes.CFUNCTYPE(ctypes.c_uint32, ctypes.c_uint32, ctypes.POINTER(CardData))
-MSG_HANDLER_FUNC = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32)
+MSG_HANDLER_FUNC = ctypes.CFUNCTYPE(ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32)
 
 class GalateaEnv:
     # 动态判断默认核心文件名
@@ -100,6 +83,13 @@ class GalateaEnv:
             except Exception as e: 
                 print(f"[galatea_env]⚠️ 无法添加 DLL 目录: {e}")
         
+        verify_resources(self.cdb_path, self.script_path)
+        rows, _, _ = card_catalog(self.cdb_path)
+        self.card_rows = {row[0]: row for row in rows}
+        self.card_aliases = resolve_aliases({
+            row[0]: 0 if row[0] in SHARED_NAMES else row[2] for row in rows
+        })
+        self.lua_errors = []
         self.lib = ctypes.cdll.LoadLibrary(self.dll_path)
         self.pduel = None
         self.query_card_success_count = 0
@@ -137,6 +127,12 @@ class GalateaEnv:
         _CALLBACK_ENV_REF = weakref.ref(self)
 
     def _setup_lib(self):
+        if not hasattr(self.lib, 'galatea_408_zone_mask'):
+            raise RuntimeError("需要使用 format408/build-core.sh 构建的 408 内核")
+        self.lib.galatea_408_zone_mask.argtypes = [ctypes.c_void_p, ctypes.c_uint8]
+        self.lib.galatea_408_zone_mask.restype = ctypes.c_uint32
+        self.lib.query_field_info.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        self.lib.get_log_message.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
         # API 签名映射
         self.lib.create_duel.argtypes = [ctypes.c_uint32]; self.lib.create_duel.restype = ctypes.c_void_p
         self.lib.start_duel.argtypes = [ctypes.c_void_p, ctypes.c_int32]
@@ -201,20 +197,25 @@ class GalateaEnv:
             buf, real_len = self.script_buffers[basename]
             len_ptr[0] = real_len
             return ctypes.addressof(buf)
-        print(f"⚠️ [致命警告] 内存未命中，引擎试图索要 {basename} 失败！AI 正在打白板牌！", flush=True)
+        self.lua_errors.append(f"缺少 Lua 脚本 {basename}")
         return 0
 
     def _on_read_card(self, code, data_ptr):
         try:
-            _init_card_cache()
-            row = _GLOBAL_CARD_CACHE.get(code)
+            row = self.card_rows.get(code)
             if not row: return 0
             
             data = data_ptr.contents
             
             # 强转防呆，预防极端情况下的数据库 NULL 值
+            data.rule_code = 0
+            data.link_marker = 0
             data.code = int(row[0] or 0)
-            data.alias = int(row[2] or 0)
+            data.alias = self.card_aliases.get(code, 0)
+            if code in SHARED_NAMES:
+                data.rule_code = int(row[2])
+            elif data.alias in SHARED_NAMES:
+                data.rule_code = int(self.card_rows[data.alias][2])
             
             setcode_val = int(row[3] or 0)
             for i in range(16): data.setcode[i] = 0
@@ -295,8 +296,10 @@ class GalateaEnv:
         return max(0, int(count))
 
     def _on_message(self, pduel, msg_type): 
-        # 可能会通过 msg_type=1 发送 lua 错误信息
-        # 如果有需要可以在这里 hook 错误日志
+        if msg_type == 1:
+            buffer = ctypes.create_string_buffer(4096)
+            self.lib.get_log_message(pduel, buffer)
+            self.lua_errors.append(buffer.value.decode('utf-8', errors='replace'))
         return 0
 
     # --- Callbacks ---
@@ -333,6 +336,10 @@ class GalateaEnv:
             duel_seed = seed
             is_replay = True  # 录像放映模式
             
+        for deck in (deck0, deck1):
+            check_deck(deck, self.cdb_path)
+        self.install_callbacks()
+        self.lua_errors.clear()
         self.pduel = self.lib.create_duel(duel_seed)
         
         self.lib.set_player_info(self.pduel, 0, 8000, 5, 1)
@@ -362,17 +369,27 @@ class GalateaEnv:
         # 仅复制实际顺序，不额外消耗随机数或改变 Core 启动参数
         self.last_reset_metadata = {
             'seed': int(duel_seed) & 0xFFFFFFFF, 'players': {},
-            'lp': 8000, 'start_hand': 5, 'draw_count': 1, 'duel_flags': 0,
+            'lp': 8000, 'start_hand': 5, 'draw_count': 1, 'duel_flags': DUEL_OPTIONS,
         }
         inject_deck(0, deck0)
         inject_deck(1, deck1)
         
-        self.lib.start_duel(self.pduel, 0)
+        self.lib.start_duel(self.pduel, DUEL_OPTIONS)
+        self.lib.query_field_info(self.pduel, self.query_buf)
+        if self.query_buf[1] != 5 or any(
+            self.lib.galatea_408_zone_mask(self.pduel, player) != 0x1f
+            for player in (0, 1)
+        ):
+            raise RuntimeError("408 规则校验失败，预期为 MR5 且只有五个主怪兽区")
         return self.step()
 
     def step(self):
         for i in range(100000):
+            if self.lua_errors:
+                raise RuntimeError("408 Lua 执行失败: " + "\n".join(self.lua_errors))
             res = self.lib.process(self.pduel)
+            if self.lua_errors:
+                raise RuntimeError("408 Lua 执行失败: " + "\n".join(self.lua_errors))
             
             msg_len = self.lib.get_message(self.pduel, ctypes.cast(self.msg_buf, ctypes.POINTER(ctypes.c_byte)))
             if msg_len > 0:

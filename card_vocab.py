@@ -8,6 +8,7 @@ import sqlite3
 import tempfile
 from pathlib import Path
 
+from format408.runtime import SHARED_NAMES
 from semantic_assets import invalidate_static_semantic_assets
 
 
@@ -65,7 +66,8 @@ def read_card_codes_from_cdb(cdb_path="cards.cdb"):
     try:
         try:
             codes = sorted(
-                {int(row[0]) for row in connection.execute("SELECT id FROM datas")}
+                {int(row[0]) for row in connection.execute("SELECT id, alias FROM datas")
+                 if not row[1] or row[0] in SHARED_NAMES}
             )
         except sqlite3.Error as error:
             raise ValueError("cards.cdb is not a valid card database") from error

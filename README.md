@@ -1,5 +1,7 @@
 <div align="center">
 
+> **408 分支** · [从零部署与 WebUI 手册](docs/408-guide.md) · [实测报告](docs/408-report.md) · [资源版本](format408/SOURCES.md)
+
 <img src="docs/图片/logo.png" alt="Galatea Logo" width="50%">
 
 # Galatea-Core

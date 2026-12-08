@@ -35,7 +35,7 @@ def validate_reset_metadata(reset):
         if type(reset.get(key)) is not int or not minimum <= reset[key] <= maximum:
             raise ValueError(f'invalid Core reset {key}')
     flags = reset['duel_flags']
-    if flags & 0xFFFF & ~0x1DF or flags >> 16 > 5:
+    if flags & 0xFFFF & ~0x3DF or flags >> 16 > 5:
         raise ValueError('unsupported two-player Core duel flags')
     position = reset.get('initial_position', 0)
     if type(position) is not int or position not in (0, 8):

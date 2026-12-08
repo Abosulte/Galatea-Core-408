@@ -471,7 +471,9 @@ class StaticSemanticLookup:
 
     def get_card_semantics(self, card_id):
         """按真实卡密返回旧编码器兼容的八组静态语义视图"""
-        token_id = self.card_vocabulary.encode(card_id)
+        from card_reader import card_db
+
+        token_id = self.card_vocabulary.encode(card_db.get_base_code(card_id))
         return (
             self.category[token_id],
             self.requirement[token_id],

@@ -10,6 +10,7 @@ import threading
 from contextlib import closing
 from pathlib import Path
 from card_announcement import AnnouncementCard
+from format408.runtime import SHARED_NAMES, resolve_aliases
 
 class CardReader:
     def __init__(self, db_path='cards.cdb', *, snapshot=False):
@@ -21,6 +22,7 @@ class CardReader:
         self.exists_cache = {}
         self.announcement_cache = {}
         self.announcement_catalog = None
+        self.base_codes = {}
         
         if os.path.exists(db_path):
             try:
@@ -32,6 +34,8 @@ class CardReader:
                 else:
                     self.conn = sqlite3.connect(db_path)
                 self.cursor = self.conn.cursor()
+                self.base_codes = resolve_aliases({code: 0 if code in SHARED_NAMES else alias
+                                                        for code, alias in self.cursor.execute("SELECT id, alias FROM datas")})
             except sqlite3.Error:
                 if self.conn is not None:
                     self.conn.close()
@@ -41,22 +45,8 @@ class CardReader:
             print("⚠️ 未找到 cards.cdb")
 
     def get_base_code(self, code):
-        """
-        [新增] 异画卡/马甲卡归一化
-        查询 cards.cdb，如果该卡有 alias（异画），则返回原版卡密；否则返回自身。
-        """
-        if not self.cursor: 
-            return code
-            
-        try:
-            # 在 YGOPro 数据库中，alias 字段如果不为 0，就代表它指向原版卡密
-            self.cursor.execute("SELECT alias FROM datas WHERE id=?", (code,))
-            row = self.cursor.fetchone()
-            if row and row[0] != 0:
-                return row[0] # 返回原版卡密
-            return code
-        except Exception:
-            return code
+        """返回异画卡对应的原版卡密，保留未知编号供现有调用方处理。"""
+        return self.base_codes.get(code, code)
 
     def has_card(self, code):
         """检查当前 cards.cdb 是否能为卡密提供完整数据"""

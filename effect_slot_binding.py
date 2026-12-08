@@ -175,9 +175,11 @@ def register_runtime_effect_binding_catalog(catalog):
 
 def resolve_runtime_effect_slot(card_code, runtime_desc):
     """返回已证明的零基语义槽；缺失、动态或歧义绑定返回 None"""
+    from card_reader import card_db
+
     try:
         key = (
-            int(card_code) & 0x7FFFFFFF,
+            card_db.get_base_code(int(card_code) & 0x7FFFFFFF),
             int(runtime_desc) & 0xFFFFFFFF,
         )
     except (TypeError, ValueError):

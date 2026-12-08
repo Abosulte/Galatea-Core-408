@@ -123,6 +123,27 @@ except RuntimeError:
 
 def run_training_command(args, parser):
     """在单 Trainer 互斥锁内完成训练配置解析、初始化和训练循环。"""
+    from format408.runtime import ROOT, check_deck, verify_resources
+    from deck_utils import load_deck
+    from galatea_env import GalateaEnv
+
+    try:
+        verify_resources(ROOT / 'cards.cdb', ROOT / 'script')
+        from pathlib import Path
+        paths = sorted(Path(args.deck_dir).rglob('*.ydk'))
+        if not paths:
+            raise ValueError(f'No 408 decks found in {args.deck_dir}')
+        decks = [load_deck(path.parent, path.stem) for path in paths]
+        for deck in decks:
+            check_deck(deck)
+        probe = GalateaEnv()
+        try:
+            probe.reset(decks[0], decks[0], seed=408)
+        finally:
+            probe._close_duel()
+    except (OSError, ValueError, RuntimeError) as error:
+        parser.error(str(error))
+
     try:
         training_lock = TrainerProcessLock().acquire()
     except TrainerAlreadyRunningError as error:
@@ -699,6 +720,8 @@ def main():
         print(json.dumps(audit_code_semantic_quality(args.directory), ensure_ascii=False, indent=2))
 
     elif args.command == 'parse':
+        if args.sync:
+            parser.error("请用 408 随仓语义资产，或运行 python format408/build-semantics.py 重建。")
         print("🧠 启动语义资产管理模块...")
         from semantic_assets import (
             clear_local_semantic_assets,
@@ -772,26 +795,7 @@ def main():
                 print(f'⚠️ {warning}')
         
     elif args.command == 'update':
-        print("🌐 启动自动同步更新模块...")
-        import update_tools
-        
-        # 如果什么都没输入 (既没有 --core 也没有 --data)，提示用户
-        if not args.core and not args.data:
-            print("⚠️ 请指定更新目标！使用 '--core' 更新代码，或使用 '--data' 更新卡库和脚本。")
-            print("💡 示例: python main.py update --core --data")
-        else:
-            if args.core:
-                if not update_tools.update_core_code(github_mirror=args.github_mirror):
-                    parser.exit(1, '核心代码同步失败，请查看上方日志\n')
-                
-            if args.data:
-                update_tools.update_data_and_scripts(
-                    repo_type=args.repo,
-                    force=args.force,
-                    cdb_url=args.cdb_url,
-                    card_vocab_url=args.card_vocab_url,
-                    github_mirror=args.github_mirror,
-                )
+        parser.error("408 分支随仓提供固定数据与内核。更新请通过 408 分支获取。")
 
     elif args.command == 'trajectory-check':
         import json

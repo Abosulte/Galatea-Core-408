@@ -1,0 +1,79 @@
+diff --git a/common.h b/common.h
+index 75f09aa..01e606f 100644
+--- a/common.h
++++ b/common.h
+@@ -423,6 +423,7 @@ inline bool check_playerid(int32_t playerid) {
+ #define DUEL_TAG_MODE			0x20
+ #define DUEL_SIMPLE_AI			0x40
+ #define DUEL_RETURN_DECK_TOP	0x80
++#define DUEL_NO_EMZONE_CUSTOM  0x200
+ #define DUEL_REVEAL_DECK_SEQ	0x100
+ 
+ //Activity
+diff --git a/field.cpp b/field.cpp
+index a7c3755..9a07b8b 100644
+--- a/field.cpp
++++ b/field.cpp
+@@ -587,6 +587,8 @@ int32_t field::is_location_useable(uint8_t playerid, uint32_t general_location,
+ 		if(flag & (0x1U << sequence))
+ 			return FALSE;
+ 		if(sequence >= 5) {
++			if(core.duel_options & DUEL_NO_EMZONE_CUSTOM)
++				return FALSE;
+ 			uint32_t oppo = player[1 - playerid].disabled_location | player[1 - playerid].used_location;
+ 			if(oppo & (0x1U << (11 - sequence)))
+ 				return FALSE;
+@@ -762,7 +764,7 @@ int32_t field::get_mzone_limit(uint8_t playerid, uint8_t uplayer, uint32_t reaso
+ 	used_flag = used_flag & 0x1f;
+ 	int32_t max = 5;
+ 	int32_t used_count = field_used_count[used_flag];
+-	if(core.duel_rule >= NEW_MASTER_RULE) {
++	if(core.duel_rule >= NEW_MASTER_RULE && !(core.duel_options & DUEL_NO_EMZONE_CUSTOM)) {
+ 		max = 7;
+ 		if(player[playerid].list_mzone[5])
+ 			++used_count;
+diff --git a/libduel.cpp b/libduel.cpp
+index 2a006ce..fb81432 100644
+--- a/libduel.cpp
++++ b/libduel.cpp
+@@ -3983,6 +3983,8 @@ int32_t scriptlib::duel_select_field(lua_State* L) {
+ 		flag &= 0xffffff9f;
+ 	}
+ 	flag |= filter | 0x00800080;
++	if(pduel->game_field->core.duel_options & DUEL_NO_EMZONE_CUSTOM)
++		flag |= 0x00600060;
+ 	pduel->game_field->add_process(type, 0, 0, 0, playerid, flag, count);
+ 	return lua_yieldk(L, 0, (lua_KContext)pduel, [](lua_State* L, int32_t status, lua_KContext ctx) {
+ 		duel* pduel = (duel*)ctx;
+diff --git a/ocgapi.cpp b/ocgapi.cpp
+index a49a39a..4f2128c 100644
+--- a/ocgapi.cpp
++++ b/ocgapi.cpp
+@@ -360,3 +360,14 @@ void set_responseb(intptr_t pduel, uint8_t* buf) {
+ int32_t preload_script(intptr_t pduel, const char* script_name) {
+ 	return ((duel*)pduel)->lua->load_script(script_name);
+ }
++
++extern "C" __attribute__((visibility("default")))
++uint32_t galatea_408_zone_mask(intptr_t pduel, uint8_t playerid) {
++	auto field = ((duel*)pduel)->game_field;
++	uint32_t mask = 0;
++	for(uint8_t seq = 0; seq < 7; ++seq) {
++		if(field->is_location_useable(playerid, LOCATION_MZONE, seq))
++			mask |= 1u << seq;
++	}
++	return mask;
++}
+diff --git a/playerop.cpp b/playerop.cpp
+index 248ba2e..43528f3 100644
+--- a/playerop.cpp
++++ b/playerop.cpp
+@@ -394,6 +394,8 @@ int32_t field::select_chain(uint16_t step, uint8_t playerid, uint8_t spe_count)
+ 	}
+ }
+ int32_t field::select_place(uint16_t step, uint8_t playerid, uint32_t flag, uint8_t count) {
++	if(core.duel_options & DUEL_NO_EMZONE_CUSTOM)
++		flag |= 0x00600060;
+ 	if(step == 0) {
+ 		if((playerid == 1) && (core.duel_options & DUEL_SIMPLE_AI)) {
+ 			flag = ~flag;
