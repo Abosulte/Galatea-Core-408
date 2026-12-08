@@ -149,10 +149,8 @@ def run_controlled_duel(*, executor, runtime=None, mono=None, opponent_executor=
         print('🏟️ [WindBot/对局] 初始化本局 Core 与脚本；此阶段运行实际对局。')
         env = GalateaEnv()
         # Missing cards never silently become a different deck or placeholder.
-        import galatea_env as core_env
-        core_env._init_card_cache()
         missing = sorted({code for deck in decks.values() for part in ('main', 'extra')
-                          for code in deck[part] if code not in core_env._GLOBAL_CARD_CACHE})
+                          for code in deck[part] if code not in env.card_rows})
         if missing:
             raise ValueError(f'executor deck contains cards absent from CDB: {missing[:20]}')
         with ExitStack() as stack:

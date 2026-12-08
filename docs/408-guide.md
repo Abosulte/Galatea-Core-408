@@ -71,7 +71,7 @@
 | 规则压测 | **启动与监控中枢 → 规则自检压测**，选择 RuleBot、卡组和局数后启动。 |
 | 开始训练 | **启动与监控中枢 → 发起训练**，选择全新训练或 PTH 恢复。目标轮次取 10 的倍数，CPU 可先用 2 个 Worker，采集批次 256，PPO 小批次 64。 |
 | 观测、停止训练 | **当前训练状态** 显示轮次、采集和日志。使用页面的停止操作。用已保存的 PTH 恢复。**训练流形图** 或 TensorBoard 显示损失和回报。 |
-| 评估模型 | **启动与监控中枢 → 发起竞技**，P0 选择 PTH 或匹配的 ONNX，P1 选择 RuleBot 或另一模型。固定赛程可复用种子和卡组，并配对先后手。 |
+| 评估模型 | **启动与监控中枢 → 发起竞技**，P0 选择 PTH，P1 选择 RuleBot 或另一份 PTH。固定赛程可复用种子和卡组，并配对先后手。 |
 | 查看对局 | 在竞技设置启用录像，完成后进入 **全息读心回放**。可查看动作和随局势变化的模型评分。 |
 | 导出与搬运 | **资源同步中枢 → ONNX 引擎更新**可从 PTH 导出。**模型部署与打包 → 封装部署文件**生成 `.gkg`。接收端先准备相同 408 运行环境。 |
 
@@ -95,8 +95,9 @@ python main.py train --dir ./models/408-smoke --deck_dir ./decks/408 \
 
 ```bash
 model=./models/408-smoke/galatea_iter_10.pth
-python main.py duel --p0 "$model" --device cpu --deck_dir ./decks/408 \
-  --num 20 --arena-mode benchmark --benchmark-seed 408 --policy-mode greedy
+python main.py duel --p0 "$model" --device cpu --deck_dir ./decks \
+  --num 20 --arena-mode benchmark --benchmark-seed 408 --policy-mode greedy \
+  --p0-deck-source physical:408 --p1-deck-source same_deck
 python main.py onnx-update --checkpoint "$model"
 python main.py train --resume "$model" --deck_dir ./decks/408 \
   --batch_size 256 --mini_batch 64 --workers 2 --device cpu --no_compile \
@@ -106,7 +107,7 @@ python main.py train --resume "$model" --deck_dir ./decks/408 \
 ## 模型能做什么
 
 - **PTH** 保存策略、价值网络和恢复 PPO 所需状态。Galatea 按合法的 `.ydk` 起局，内核列出合法候选，模型评分或采样，由决斗循环提交动作。支持召唤、发动、连锁、选目标、攻击和结束阶段等决策。
-- **ONNX** 将模型前向用于同一 Galatea 观测和动作协议。运行时需要配套语义资产、Python 决斗循环、408 内核和 Lua。继续训练使用 PTH。
+- **ONNX** 将模型前向用于同一 Galatea 观测和动作协议。可在训练的历史对手路径中通过 ONNX Runtime 加速，也可由适配同一协议的调用方推理。竞技场与继续训练读取 PTH。
 - **GKG** 用于搬运模型及协议资产。目标机器使用同一版本的卡库、Lua、词表、语义资产和 MR5 内核。加入异画时，把新卡 ID 和正确的 `alias` 原版 ID 写入 CDB，保持规则数据与原版一致，然后重启使用卡库的进程。合法性合并计算同名卡的主、额外和副卡组张数，模型按原版词元识别异画。
 - 牌力评估使用固定赛程和留出牌组。短训与两套样例主要验证链路。本次运行路径为 Galatea 本地 BO1。接入外部客户端、联机和换备赛制需要相应集成。
 

@@ -186,11 +186,10 @@ def _freeze_source(path):
 def _ensure_known_cards(reset, decks):
     """原生执行前检查 CDB 与 V4 词表覆盖，未知新卡暂不转换"""
     from card_vocab import get_default_card_vocabulary
-    import galatea_env
+    from card_reader import card_db
     from collections import Counter
     validate_reset_metadata(reset)
     vocabulary = get_default_card_vocabulary()
-    galatea_env._init_card_cache()
     if not isinstance(decks, dict) or set(decks) != {'0', '1'}:
         raise ValueError('missing complete stable decks')
     unknown = []
@@ -199,7 +198,7 @@ def _ensure_known_cards(reset, decks):
             if Counter(decks[seat][part]) != Counter(reset['players'][seat][part]):
                 raise ValueError('stable decks and injection cards disagree')
             for code in reset['players'][seat][part]:
-                if code not in galatea_env._GLOBAL_CARD_CACHE or not vocabulary.contains(code):
+                if not card_db.has_card(code) or not vocabulary.contains(card_db.get_base_code(code)):
                     unknown.append(code)
     if unknown:
         raise ValueError(f'cards absent from local CDB/V4 vocabulary: {sorted(set(unknown))[:20]}')

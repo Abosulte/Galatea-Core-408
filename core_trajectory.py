@@ -103,17 +103,14 @@ def file_sha256(path):
 
 def runtime_asset_identity(env):
     """绑定实际缓存的 Lua/卡片数据和当前公开 Core、观测协议身份"""
-    import galatea_env
     from protocol_schema import get_current_protocol_metadata
-
-    galatea_env._init_card_cache()
     scripts = hashlib.sha256()
     for name, (buffer, size) in sorted(env.script_buffers.items()):
         content = ctypes.string_at(ctypes.addressof(buffer), size)
         scripts.update(_json_bytes({'name': name, 'size': size}))
         scripts.update(content)
     card_cache = hashlib.sha256()
-    for code, row in sorted(galatea_env._GLOBAL_CARD_CACHE.items()):
+    for code, row in sorted(env.card_rows.items()):
         card_cache.update(_json_bytes([code, list(row)]))
     return {
         'core_sha256': file_sha256(env.dll_path),
