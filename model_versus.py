@@ -765,10 +765,11 @@ class ModelArena:
                 reason = msg[1:][1] if len(msg[1:]) > 1 else 0
 
                 # 🌟 修复 4：翻译底层的胜利原因代码
-                r_map = {0: "投降 (Surrender)", 1: "LP 归零", 2: "卡组抽干 (Deck Out)", 3: "时间耗尽", 4: "特殊胜利"}
+                r_map = {0: "投降 (Surrender)", 1: "LP 归零", 2: "卡组抽干 (Deck Out)", 3: "时间耗尽", 4: "特殊胜利",
+                         0x11: "终焉的倒计时 (Final Countdown)"}
                 reason_str = r_map.get(reason, f"未知代码({reason})")
                 # 🚨 [黑匣子] 抓取异常胜利代码
-                if reason not in [0, 1, 2, 3, 4]:
+                if reason not in r_map:
                     print(f"\n🚨 [黑匣子触发] 捕获异常 WIN_REASON: {reason} | 赢家: P{winner}")
                     print(f"   -> 崩溃前的最近 5 次底层动作记录: {action_history}")
                     print(f"   -> 原始封包 MSG 字节内容: {msg}")
@@ -1101,6 +1102,7 @@ class ModelArena:
             1: ("LP -> 0", "LP_0", False),
             2: ("Deck -> 0", "Deck_0", False),
             3: ("Time Limit", "TimeLimit", False),
+            0x11: ("Final Countdown", "Special(17)", False),
             -1: ("❌ AI Deadlock", "Deadlock", True),
             -2: ("⌛ Steps Limit", "StepsOut", True),
             -3: ("⚠️ Init Fail", "InitFail", True),
