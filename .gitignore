@@ -76,4 +76,7 @@ Merge_Galatea_Core_V*.bat
 !ocgcore.so
 
 /.venv/
+/.venv-rocm-win/
+/.build-win/
+/baseline-1700/
 /.cache408/

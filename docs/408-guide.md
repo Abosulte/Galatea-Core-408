@@ -181,7 +181,8 @@ New-Item -ItemType Directory -Path $Project
 Set-Location $Project
 Get-FileHash "$Transfer\Galatea-Core-408.tar.gz" -Algorithm SHA256
 Get-Content "$Transfer\SHA256SUMS.txt"
-tar.exe -xzf "$Transfer\Galatea-Core-408.tar.gz"
+py -3.12 -m tarfile --filter data -e "$Transfer\Galatea-Core-408.tar.gz" .
+if ($LASTEXITCODE -ne 0) { throw "解包失败" }
 New-Item -ItemType Directory -Path .\models
 Copy-Item "$Transfer\models\*" .\models\
 Get-FileHash ".\models\408_iter_$Iter.pth" -Algorithm SHA256
@@ -200,7 +201,9 @@ $Py = ".\.venv-rocm-win\Scripts\python.exe"
 
 预期 PyTorch 显示 RX 9070 XT 并输出四个 `2.0`。如果依赖安装后 HIP 消失，先排查是否被其他依赖替换成了 CPU 或 NVIDIA wheel。先检查前后向，后续用实际 PPO 短跑验证 Windows 上的精度、进程和 IPC 路径。
 
-### 3. 让 Windows 端 AI 完成 DLL 构建
+### 3. 构建 Windows 408 DLL
+
+现有 MSYS2 UCRT64 GCC 环境可在项目根目录运行 `.\format408\build-core-win.ps1`。脚本默认使用 `C:\msys64\ucrt64\bin`，可用 `-Toolchain` 指定其他 UCRT64 工具链目录。
 
 给它这份手册、项目完整目录和下方任务说明。构建基线是 [ygopro-core 固定提交](https://github.com/Fluorohydride/ygopro-core/tree/5b97f8c4fb567c4e71716f5e11ba0e2a172b1981)，资源来源见 [SOURCES.md](../format408/SOURCES.md)。可联网时由它拉取基线与 Lua 5.4.8。离线需另带该 Git 提交的源码及 Lua 压缩包。构建脚本记录了 Lua 的 SHA-256。
 
@@ -228,6 +231,8 @@ $Resume = ".\models\408_iter_$Iter.pth"
 确认输出中有恢复训练状态、有效样本、实际 PPO 更新。可从原检查点跑到下一个 50 的倍数，验证 Windows 生成的 PTH、清单及 ONNX，再从 Windows 生成的 PTH 恢复一轮。流程通过后，从选定的最新检查点启动，改用 `--target-iteration 5000` 并删除 `--additional-iterations 1`。若首次失败，保留完整日志，先根据失败阶段定位 Windows DLL、AMD PyTorch、Worker IPC 或 ONNX 导出。训练试验期间旧的 Ubuntu 检查点可随时用于回退。
 
 WebUI 在验证后也可启动。浏览器访问 [本机 Core WebUI](http://127.0.0.1:8502)。
+
+也可双击根目录的 `一键包启动Webui.bat`。本地部署会使用 `.venv-rocm-win` 并在端口 8502 启动或打开现有页面。选择「启动与监控中枢 → 当前训练状态」查看命令行或 WebUI 启动的训练。
 
 ```powershell
 & $Py -m streamlit run app.py --server.address 127.0.0.1 --server.port 8502 --server.headless true

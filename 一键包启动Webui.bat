@@ -1,4 +1,5 @@
 @echo off
+setlocal
 :: 强制设定编码为 UTF-8，确保中文显示正常
 chcp 65001 >nul
 
@@ -13,6 +14,9 @@ echo       Galatea AI 司令塔 - 一键启动
 echo ==========================================
 echo.
 echo 正在检查环境...
+
+:: Windows 本地部署使用独立的 ROCm 虚拟环境。
+if exist ".\.venv-rocm-win\Scripts\python.exe" goto local_webui
 
 :: 1. 检查便携式 Python 环境
 if not exist ".\python_env\python.exe" (
@@ -65,3 +69,32 @@ start "" "http://127.0.0.1:8501"
 echo.
 echo [提示] 司令塔服务已关闭。
 pause
+exit /b
+
+:local_webui
+set "PYTHONUTF8=1"
+set "PYTHONIOENCODING=utf-8"
+set "LOCAL_PYTHON=.\.venv-rocm-win\Scripts\python.exe"
+set "LOCAL_URL=http://127.0.0.1:8502"
+
+if /I "%~1"=="--check" (
+    "%LOCAL_PYTHON%" -m streamlit --version
+    exit /b
+)
+
+:: 已经运行时直接打开页面，避免重复监听端口。
+powershell.exe -NoProfile -NonInteractive -Command "try { $response = Invoke-WebRequest -UseBasicParsing '%LOCAL_URL%/_stcore/health' -TimeoutSec 2 -ErrorAction Stop; if ($response.StatusCode -eq 200 -and $response.Content.Trim() -eq 'ok') { exit 0 } } catch {}; exit 1" >nul 2>&1
+if not errorlevel 1 (
+    start "" "%LOCAL_URL%"
+    exit /b 0
+)
+
+echo 正在启动本地 WebUI：%LOCAL_URL%
+echo 查看训练：左侧「启动与监控中枢」-「当前训练状态」。
+"%LOCAL_PYTHON%" -m streamlit run app.py --server.address=127.0.0.1 --server.port=8502 --server.headless=false --browser.serverAddress=127.0.0.1 --browser.gatherUsageStats=false
+if errorlevel 1 (
+    echo [错误] WebUI 启动失败，请检查上方输出。
+    pause
+    exit /b 1
+)
+exit /b 0

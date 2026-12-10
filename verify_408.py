@@ -4,6 +4,7 @@ import struct
 from pathlib import Path
 import shutil
 import sqlite3
+from contextlib import closing
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
@@ -123,7 +124,7 @@ def verify():
         original = next(code for deck in decks for code in deck.main if not env.card_rows[code][2])
         source_deck = next(deck for deck in decks if original in deck.main)
         alternate = max(env.card_rows) + 1
-        with sqlite3.connect(db_path) as connection:
+        with closing(sqlite3.connect(db_path)) as connection, connection:
             data = list(connection.execute('SELECT * FROM datas WHERE id = ?', (original,)).fetchone())
             data[0], data[2] = alternate, original
             connection.execute('INSERT INTO datas VALUES (?,?,?,?,?,?,?,?,?,?,?)', data)
