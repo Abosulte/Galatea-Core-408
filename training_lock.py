@@ -153,7 +153,15 @@ class TrainerProcessLock:
             handle.flush()
             if durable:
                 os.fsync(handle.fileno())
-        os.replace(temp_path, self.metadata_path)
+        # Windows readers can briefly block replacement even after the temp file is closed.
+        for delay in (0.01, 0.02, 0.04, 0.08, None):
+            try:
+                os.replace(temp_path, self.metadata_path)
+                return
+            except OSError as error:
+                if delay is None or getattr(error, 'winerror', None) not in (5, 32, 33):
+                    raise
+                time.sleep(delay)
 
     def acquire(self):
         """非阻塞获取训练锁；锁被占用时立即给出明确错误"""
