@@ -91,7 +91,7 @@ if not errorlevel 1 (
 
 echo 正在启动本地 WebUI：%LOCAL_URL%
 echo 查看训练：左侧「启动与监控中枢」-「当前训练状态」。
-"%LOCAL_PYTHON%" -m streamlit run app.py --server.address=127.0.0.1 --server.port=8502 --server.headless=false --browser.serverAddress=127.0.0.1 --browser.gatherUsageStats=false
+"%LOCAL_PYTHON%" -m streamlit run app.py --server.address=127.0.0.1 --server.port=8502 --server.headless=false --server.showEmailPrompt=false --browser.serverAddress=127.0.0.1 --browser.gatherUsageStats=false
 if errorlevel 1 (
     echo [错误] WebUI 启动失败，请检查上方输出。
     pause
