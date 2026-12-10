@@ -247,6 +247,7 @@ def run_training_command(args, parser):
             inference_cuda_graph=getattr(args, 'inference_cuda_graph', False),
             collection_allocation=getattr(args, 'collection_allocation', 'worker_probability'),
             league_weights=weights,
+            frozen_opponent=getattr(args, 'frozen_opponent', None),
             **({'windbot_training': {
                 'executors': args.windbot_executor, 'holdouts': args.windbot_holdout,
                 'deck_mode': args.windbot_deck_mode,
@@ -366,6 +367,7 @@ def main():
         help='使用 CUDA 图加速中央推理，每轮采集自动预热/缓存，PPO前释放显存并在下轮重建；无需torch.compile，CPU或捕获失败时使用常规前向')
     train_parser.add_argument('--windbot-executor', action='append', default=None, help='可重复指定训练执行器；省略则自动按层级留出并选择兼容构筑')
     train_parser.add_argument('--windbot-holdout', action='append', default=None, help='可重复指定保留作独立评测的执行器，不进入WindBot训练抽样')
+    train_parser.add_argument('--frozen-opponent', help='用指定检查点作为全部历史份额的对手，可来自不同训练 UUID')
     league_group = train_parser.add_mutually_exclusive_group()
     train_parser.add_argument('--collection-allocation', choices=['worker_probability', 'sample_quota'],
         default='worker_probability', help='按Worker概率抽选，或按有效样本配额在整局边界动态调度')

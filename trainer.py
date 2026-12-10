@@ -88,6 +88,7 @@ from checkpoint_utils import (
     MODEL_PROTOCOL_VERSION,
     canonical_model_state_dict,
     generate_model_id,
+    inspect_training_checkpoint,
     load_training_checkpoint,
     restore_model_state_strict,
     restore_training_optimizer,
@@ -728,8 +729,10 @@ def ensure_rule_opponent_coverage(worker_opp_configs, iteration):
     return worker_index
 
 class PPOTrainer:
+    CHECKPOINT_INTERVAL = 50
+
     def __init__(self, save_dir="./models", deck_dir="./decks", net_config=None, resume_path=None,
-                 update_timesteps=4096, mini_batch_size=512, num_workers=4, training_device='auto', compile_model=True, worker_timeout=300, gamma=0.998, lr=1e-4, entropy=0.03, gae_lambda=DEFAULT_GAE_LAMBDA, clip_eps=0.2, use_onnx=False, model_prefix=None, preloaded_resume_checkpoint=None, protocol_audit=False, ppo_epochs=DEFAULT_PPO_EPOCHS, target_kl=DEFAULT_TARGET_KL, windbot_training=None, league_weights=None, inference_profile_batches=0, inference_transport='packed', inference_cuda_graph=False, collection_allocation='worker_probability', opponent_style_film=None):
+                 update_timesteps=4096, mini_batch_size=512, num_workers=4, training_device='auto', compile_model=True, worker_timeout=300, gamma=0.998, lr=1e-4, entropy=0.03, gae_lambda=DEFAULT_GAE_LAMBDA, clip_eps=0.2, use_onnx=False, model_prefix=None, preloaded_resume_checkpoint=None, protocol_audit=False, ppo_epochs=DEFAULT_PPO_EPOCHS, target_kl=DEFAULT_TARGET_KL, windbot_training=None, league_weights=None, inference_profile_batches=0, inference_transport='packed', inference_cuda_graph=False, collection_allocation='worker_probability', opponent_style_film=None, frozen_opponent=None):
         self.save_dir = save_dir
         self.deck_dir = deck_dir
         self.update_timesteps = update_timesteps
@@ -775,6 +778,16 @@ class PPOTrainer:
         if self.league_weights['windbot'] > 0:
             from integrations.windbot.training import prepare_training_config
             self.windbot_training = prepare_training_config(**dict(windbot_training, rate=self.league_weights['windbot']))
+
+        self.frozen_opponent = None
+        if frozen_opponent:
+            path = os.path.abspath(frozen_opponent)
+            metadata = inspect_training_checkpoint(path)
+            warning = metadata['format_warning'] or metadata['model_protocol_warning']
+            if warning:
+                raise ValueError(f"冻结对手检查点不兼容: {warning}")
+            self.frozen_opponent = {'path': path, 'model_id': metadata['model_id']}
+            print(f"🔒 [League] 历史对手份额固定使用: {path}")
 
         resume_checkpoint = None
         self.training_lineage = None
@@ -909,7 +922,7 @@ class PPOTrainer:
         if self.device.type == 'cuda':
             self.amp_dtype = torch.float16 # 默认兼容老显卡
             # 1. 开启 TF32 (30/40/50系福利)
-            if torch.cuda.get_device_capability()[0] >= 8:
+            if not torch.version.hip and torch.cuda.get_device_capability()[0] >= 8:
                 torch.backends.cuda.matmul.allow_tf32 = True
                 torch.backends.cudnn.allow_tf32 = True
                 torch.backends.cudnn.benchmark = True
@@ -1382,7 +1395,7 @@ class PPOTrainer:
             # 每种本轮构筑等权，度量目标向量相对本轮中心的逐维均方距离
             current = torch.stack([targets[catalog.profiles[i].profile_id] for i in sorted(labeled)])
             metrics['Distinct_Deck_Dispersion'] = current.var(dim=0, unbiased=False).mean().item()
-        save_round = self.iteration % 10 == 0
+        save_round = self.iteration % self.CHECKPOINT_INTERVAL == 0
         samples = catalog.style_samples(targets, self.deck_profile_catalog,
                                        self.merged_memory.get('deck_profile_index'),
                                        iteration=self.iteration, evaluate=save_round)
@@ -1722,6 +1735,8 @@ class PPOTrainer:
                 self.resume_source_record['checkpoint_path'],
                 self.resume_source_record,
             )
+        if self.frozen_opponent:
+            historical_by_path = {self.frozen_opponent['path']: self.frozen_opponent}
         historical_models = list(historical_by_path)
         
         worker_opp_configs = []
@@ -1749,7 +1764,9 @@ class PPOTrainer:
 
             def config_for_source(worker_id, source):
                 if source == 'hist':
-                    return {'mode': 'ai', 'type': 'hist', 'path': history_paths[worker_id], 'model_id': self.model_id}
+                    path = history_paths[worker_id]
+                    return {'mode': 'ai', 'type': 'hist', 'path': path,
+                            'model_id': historical_by_path[path]['model_id']}
                 if source == 'windbot':
                     return {'mode': 'external', 'type': 'windbot', 'path': None,
                             'windbot': dict(windbot_config, process_registry=registries[worker_id])}
@@ -1762,6 +1779,8 @@ class PPOTrainer:
         else:
             for i in range(self.num_workers):
                 config = select_league_opponent_config(random.random(), historical_models, self.model_id, weights)
+                if config['type'] == 'hist':
+                    config['model_id'] = historical_by_path[config['path']]['model_id']
                 if config['type'] == 'windbot':
                     registry = os.path.abspath(os.path.join('system_logs', 'windbot', 'processes',
                         f'{self.run_id}_{self.iteration}_{i}_{time.time_ns()}.json'))
@@ -2985,7 +3004,7 @@ class PPOTrainer:
                 print(f"⚠️ 样本不足 ({total_steps if total_steps else 0} < {self.mini_batch_size})，跳过本轮训练")
             
             # 3. 保存 (打包保存)
-            if self.iteration % 10 == 0:
+            if self.iteration % self.CHECKPOINT_INTERVAL == 0:
                 self._publish_runtime(force=True, phase='saving')
                 artifact_stem = model_artifact_stem(
                     self.model_prefix,

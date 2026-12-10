@@ -982,7 +982,7 @@ elif menu == _("📈 卡组生态大盘", "📈 Meta Dashboard"):
     @st.cache_data(show_spinner=False, max_entries=10)
     def load_csv_cached(filepath, mtime):
         # 参数中传入 mtime(文件最后修改时间)。只要文件没被训练进程写入新数据，就直接走内存秒读！
-        temp_df = pd.read_csv(filepath)
+        temp_df = pd.read_csv(filepath, dtype={"env": str})
         filename = os.path.basename(filepath)
         run_id = filename.replace("match_history_", "").replace("windbot_history_", "").replace(".csv", "")
         temp_df['run_id'] = run_id
@@ -1515,7 +1515,7 @@ elif menu == _("⚔️ 启动与监控中枢", "⚔️ Control & Logs"):
                 help=_("两种方式互斥，不再自动追加 1000 轮。", "The modes are exclusive; no implicit 1000-iteration extension."),
             )
             t_steps = st.number_input(_("轮次数值", "Iteration Value"),
-                                    value=st.session_state.ui_cache['t_steps'], step=100,
+                                    value=st.session_state.ui_cache['t_steps'], min_value=1, step=1,
                                     key="widget_t_steps", on_change=cache_val, args=('t_steps',),
                                     help=_("根据上方模式解释为绝对停止轮次或追加轮数。", "Interpreted as an absolute target or additional count."))
             t_workers = st.number_input(_("进程数 (CPU Workers)", "CPU Workers"), 

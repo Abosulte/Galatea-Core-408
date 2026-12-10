@@ -94,7 +94,7 @@ def verify():
     env = GalateaEnv()
     print(f"PASS 卡库及脚本清单，{len(env.card_rows)} 条数据，{vocabulary.card_count} 个卡片词元")
     decks = [load_deck(path.parent, path.stem) for path in sorted(Path('decks/408').glob('*.ydk'))]
-    check(bool(decks), '没有示例卡组')
+    check(bool(decks), 'decks/408 中没有卡组')
     for deck in decks:
         check_deck(deck)
     print(f"PASS 2006.3 禁限表及卡组结构，{len(decks)} 个卡组")
@@ -120,7 +120,8 @@ def verify():
     with TemporaryDirectory() as directory:
         db_path = Path(directory) / 'alias.cdb'
         shutil.copyfile('cards.cdb', db_path)
-        original = 77585513
+        original = next(code for deck in decks for code in deck.main if not env.card_rows[code][2])
+        source_deck = next(deck for deck in decks if original in deck.main)
         alternate = max(env.card_rows) + 1
         with sqlite3.connect(db_path) as connection:
             data = list(connection.execute('SELECT * FROM datas WHERE id = ?', (original,)).fetchone())
@@ -141,7 +142,8 @@ def verify():
                 check(encoder._action_signature(a) == encoder._action_signature(b), "异画卡动作签名不一致")
             alias_env = GalateaEnv(cdb_path=db_path)
             deck = SimpleNamespace(main=[alternate if code == original else code
-                                         for code in decks[0].main], extra=decks[0].extra)
+                                         for code in source_deck.main], extra=source_deck.extra,
+                                   side=source_deck.side)
             alias_env.reset(deck, decks[-1], seed=408)
             check(alternate in alias_env.last_reset_metadata['players']['0']['main'],
                   "真实对局没有注入原始异画卡密")
