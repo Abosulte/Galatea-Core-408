@@ -1443,47 +1443,48 @@ class PPOTrainer:
         self.buffer_allocated = False
         gc.collect()
 
-    def _validate_rollout_commit_headroom(self, steps_per_worker):
-        """在 Windows 启动 Worker 前校验提交内存余量，避免原生库断言崩溃"""
+    def _select_rollout_workers(self):
+        """按 Windows 提交内存选择本轮并发，保留配置的 Worker 上限。"""
+        def plan(worker_count):
+            return worker_count, max(200, self.update_timesteps // worker_count)
+
+        def required(worker_count, steps):
+            return estimate_rollout_commit_requirement(
+                self.input_specs, steps_per_worker=steps, num_workers=worker_count)
+
         try:
             status = get_windows_commit_status()
+            if status is None:
+                return plan(self.num_workers)
+            configured_requirement = required(*plan(self.num_workers))
+            if status["available_bytes"] < configured_requirement and self.buffer_allocated:
+                print("♻️ [内存预检] 释放上一轮合并池后重新检查提交余量")
+                self._release_merged_memory_pool()
+                status = get_windows_commit_status()
+                if status is None:
+                    return plan(self.num_workers)
         except OSError as error:
             print(f"⚠️ [内存预检] 无法读取 Windows 提交量，继续启动: {error}")
-            return
-        if status is None:
-            return
+            return plan(self.num_workers)
 
-        required_bytes = estimate_rollout_commit_requirement(
-            self.input_specs,
-            steps_per_worker=steps_per_worker,
-            num_workers=self.num_workers,
-        )
         available_bytes = status["available_bytes"]
-        if (
-            available_bytes < required_bytes
-            and getattr(self, "buffer_allocated", False)
-        ):
-            print(
-                "♻️ [内存预检] Worker 启动余量不足，正在临时释放已完成训练的"
-                "上一轮合并池并重新检查"
-            )
-            self._release_merged_memory_pool()
-            status = get_windows_commit_status()
-            if status is None:
-                return
-            available_bytes = status["available_bytes"]
-        print(
-            "🧮 [内存预检] "
-            f"系统提交余量 {available_bytes / 1024**3:.1f} GiB | "
-            f"本轮安全需求约 {required_bytes / 1024**3:.1f} GiB"
+        for count in range(self.num_workers, 0, -1):
+            workers, steps = plan(count)
+            required_bytes = configured_requirement if count == self.num_workers else required(workers, steps)
+            if available_bytes >= required_bytes:
+                print(f"🧮 [内存预检] 系统提交余量 {available_bytes / 1024**3:.1f} GiB | "
+                      f"本轮安全需求约 {required_bytes / 1024**3:.1f} GiB")
+                if workers < self.num_workers:
+                    print(f"⚠️ [内存预检] 本轮 Worker 从 {self.num_workers} 降至 {workers}，"
+                          f"采样目标仍为 {self.update_timesteps} 步")
+                return workers, steps
+
+        raise MemoryError(
+            "Windows 提交内存不足，已在启动 Worker 前安全停止："
+            f"可用 {available_bytes / 1024**3:.1f} GiB，"
+            f"1 个 Worker 仍需约 {required_bytes / 1024**3:.1f} GiB。"
+            "请关闭高内存程序、扩大页面文件，或降低批量规模。"
         )
-        if available_bytes < required_bytes:
-            raise MemoryError(
-                "Windows 提交内存不足，已在启动 Worker 前安全停止："
-                f"可用 {available_bytes / 1024**3:.1f} GiB，"
-                f"预计至少需要 {required_bytes / 1024**3:.1f} GiB。"
-                "请关闭高内存程序、扩大页面文件，或降低 Worker/批量规模。"
-            )
 
     def _restore_training_state(self, checkpoint, model=None):
         """严格恢复优化器、混合精度和训练进度状态"""
@@ -1712,8 +1713,10 @@ class PPOTrainer:
             diagnostics.start(self.iteration)
         if self.device.type == 'cpu':
             self._configure_cpu_threads(for_policy_update=False)
-        print(f"📥 [Iter {self.iteration}] 唤醒 {self.num_workers} 个工人 | 目标: {self.update_timesteps} 步")
         t0 = time.monotonic()
+        self._report_memory_status("Worker 启动前")
+        rollout_workers, steps_per_worker = self._select_rollout_workers()
+        print(f"📥 [Iter {self.iteration}] 唤醒 {rollout_workers} 个工人 | 目标: {self.update_timesteps} 步")
         self.collection_phase_seconds = {'elapsed_clock': 'monotonic'}
 
         # --- 联盟训练对手选择逻辑 ---
@@ -1750,7 +1753,7 @@ class PPOTrainer:
         connections, pending = {}, set()
         registries = []
         forced_rule_worker = None
-        required_capacity = self.update_timesteps + max(self.num_workers * 1000, 2 * MAX_EPISODE_STEPS if quota_mode else 0)
+        required_capacity = self.update_timesteps + max(rollout_workers * 1000, 2 * MAX_EPISODE_STEPS if quota_mode else 0)
         if getattr(self, 'max_buffer_steps', required_capacity) != required_capacity:
             self._release_merged_memory_pool()
         self.max_buffer_steps = required_capacity
@@ -1758,9 +1761,9 @@ class PPOTrainer:
             self._collection_scheduler = SampleQuotaScheduler(self.update_timesteps, weights,
                 has_history=bool(historical_models), max_episode_steps=MAX_EPISODE_STEPS,
                 capacity=self.max_buffer_steps, estimates=self.collection_rate_estimates)
-            history_paths = [random.choice(historical_models) if historical_models else None for _ in range(self.num_workers)]
+            history_paths = [random.choice(historical_models) if historical_models else None for _ in range(rollout_workers)]
             registries = [os.path.abspath(os.path.join('system_logs', 'windbot', 'processes',
-                f'{self.run_id}_{collection_token}_{i}.json')) for i in range(self.num_workers)] if windbot_config else []
+                f'{self.run_id}_{collection_token}_{i}.json')) for i in range(rollout_workers)] if windbot_config else []
 
             def config_for_source(worker_id, source):
                 if source == 'hist':
@@ -1773,11 +1776,11 @@ class PPOTrainer:
                 return {'mode': 'rule' if source == 'rule' else 'ai', 'type': source or 'self',
                         'path': None, '_quota_idle': source is None}
 
-            for i in range(self.num_workers):
+            for i in range(rollout_workers):
                 worker_opp_configs.append(config_for_source(i, self._collection_scheduler.claim(i)))
             print(f'⚖️ [样本配额] {self._collection_scheduler.targets} | 整局边界调度，允许完整对局超额')
         else:
-            for i in range(self.num_workers):
+            for i in range(rollout_workers):
                 config = select_league_opponent_config(random.random(), historical_models, self.model_id, weights)
                 if config['type'] == 'hist':
                     config['model_id'] = historical_by_path[config['path']]['model_id']
@@ -1798,8 +1801,7 @@ class PPOTrainer:
 
             registries = [config['windbot']['process_registry'] for config in worker_opp_configs if config['type'] == 'windbot']
 
-        steps_per_worker = max(200, self.update_timesteps // self.num_workers)
-        self.collection_slots = [mp.RawArray('d', COLLECTION_SLOT_SIZE) for _ in range(self.num_workers)]
+        self.collection_slots = [mp.RawArray('d', COLLECTION_SLOT_SIZE) for _ in range(rollout_workers)]
         self._collection_snapshots = {}
         self._collection_ended_at = {}
         self._collection_publish_time = 0.0
@@ -1807,8 +1809,6 @@ class PPOTrainer:
         self._collection_assigned = {source: sum(c['type'] == source and not c.get('_quota_idle') for c in worker_opp_configs)
                                     for source in COLLECTION_SOURCES}
         self._publish_collection_progress(force=True)
-        self._report_memory_status("Worker 启动前")
-        self._validate_rollout_commit_headroom(steps_per_worker)
         phase_start = time.monotonic()
         self.collection_phase_seconds['setup'] = phase_start - t0
 
@@ -1816,7 +1816,7 @@ class PPOTrainer:
         processes = []
         try:
             collection_deadline = time.monotonic() + self.worker_timeout - 30.0
-            for i in range(self.num_workers):
+            for i in range(rollout_workers):
                 child = None
                 if quota_mode:
                     connections[i], child = mp.Pipe()
@@ -1914,7 +1914,7 @@ class PPOTrainer:
         # 3. 直接去硬盘收割
         file_list = sorted(glob.glob(f'tmp_rollout_iter_{self.iteration}_worker_*_batch_{collection_token}_*.pt')) if quota_mode else []
         if not quota_mode:
-            for i in range(self.num_workers):
+            for i in range(rollout_workers):
                 tmp_file = f"tmp_rollout_iter_{self.iteration}_worker_{i}.pt"
                 if os.path.exists(tmp_file):
                     file_list.append(tmp_file)
