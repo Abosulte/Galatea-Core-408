@@ -2688,6 +2688,13 @@ class PPOTrainer:
                     # 计算 RND 预测误差损失，让 Predictor 学习当前状态(暂时舍弃)
                     #rnd_loss = self.agent.net.rnd(v_input.detach()).mean()
 
+                    logits = logits.float()
+                    values = values.float()
+                    if not torch.stack((torch.isfinite(logits).all(), torch.isfinite(values).all())).all().item():
+                        update_audit.nonfinite_batches += 1
+                        self.optimizer.zero_grad(set_to_none=True)
+                        print("⚠️ [PPO] 策略 logits 或价值预测出现 NaN/Inf，跳过该小批次")
+                        continue
                     dist = torch.distributions.Categorical(logits=logits)
                     new_log_probs = dist.log_prob(gpu_actions)
                     entropy = dist.entropy()
@@ -2791,6 +2798,13 @@ class PPOTrainer:
                     if auxiliary_parameters
                     else torch.zeros((), device=loss.device)
                 )
+                gradient_norms = torch.stack((gradient_norm, planning_gradient_norm, auxiliary_gradient_norm))
+                if not torch.isfinite(gradient_norms).all().item():
+                    update_audit.nonfinite_batches += 1
+                    self.scaler.update()
+                    self.optimizer.zero_grad(set_to_none=True)
+                    print("⚠️ [PPO] 梯度范数出现 NaN/Inf，跳过优化器更新")
+                    continue
 
                 if should_log_diagnostics:
                     diagnostic_values = torch.stack((
@@ -2936,6 +2950,11 @@ class PPOTrainer:
                 f'PPO_Update/{name}',
                 value,
                 getattr(self, 'iteration', 0),
+            )
+        if update_audit.nonfinite_batches and not update_audit.optimizer_updates:
+            raise FloatingPointError(
+                "本轮 PPO 遇到 NaN/Inf 且未完成任何优化器更新，已停止。"
+                "请从最近的有效检查点恢复，并检查训练日志中的非有限值来源。"
             )
 
     def run_training_loop(
